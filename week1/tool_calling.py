@@ -4,9 +4,25 @@ import os
 from typing import Any, Dict, List, Optional, Tuple, Callable
 
 from dotenv import load_dotenv
-from ollama import chat
+from pathlib import Path
+from openai import OpenAI
 
-load_dotenv()
+load_dotenv(Path(__file__).parent.parent / ".env")
+
+client = OpenAI(
+    base_url="https://openrouter.ai/api/v1",
+    api_key=os.getenv("OPENROUTER_API_KEY"),
+)
+
+def chat(model: str, messages: list, options: dict = None):
+    """OponRouter chat wrapper."""
+    temperature = options.get("temperature", 0.7)
+    response = client.chat.completions.create(
+        model=model,
+        messages=messages,
+        temperature=temperature,
+    )
+    return response.choices[0].message.content
 
 NUM_RUNS_TIMES = 3
 
@@ -70,7 +86,17 @@ TOOL_REGISTRY: Dict[str, Callable[..., str]] = {
 # ==========================
 
 # TODO: Fill this in!
-YOUR_SYSTEM_PROMPT = ""
+YOUR_SYSTEM_PROMPT = """You are a helpful assistant. You have access to the following tool:
+
+Tool name: output_every_func_return_type
+Description: Analyzes a Python file and returns a newline-delimited list of all top-level function names with their return type annotations in the format "name: return_type".
+Parameters:
+  - file_path (string, optional): Path to the Python file to analyze. If omitted or empty, analyzes the current script.
+
+When asked to call a tool, respond with ONLY a JSON object in this exact format (no other text):
+{"tool": "tool_name", "args": {"param": "value"}}
+
+"""
 
 
 def resolve_path(p: str) -> str:
@@ -101,15 +127,14 @@ def extract_tool_call(text: str) -> Dict[str, Any]:
 
 def run_model_for_tool_call(system_prompt: str) -> Dict[str, Any]:
     response = chat(
-        model="llama3.1:8b",
+        model="meta-llama/llama-3.1-8b-instruct",
         messages=[
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": "Call the tool now."},
         ],
         options={"temperature": 0.3},
     )
-    content = response.message.content
-    return extract_tool_call(content)
+    return extract_tool_call(response)
 
 
 def execute_tool_call(call: Dict[str, Any]) -> str:

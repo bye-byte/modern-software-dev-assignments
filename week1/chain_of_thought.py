@@ -1,14 +1,23 @@
 import os
 import re
 from dotenv import load_dotenv
-from ollama import chat
+from pathlib import Path
+from openai import OpenAI
 
-load_dotenv()
+load_dotenv(Path(__file__).parent.parent / ".env")
+
+client = OpenAI(
+    base_url="https://openrouter.ai/api/v1",
+    api_key=os.getenv("OPENROUTER_API_KEY"),
+)
 
 NUM_RUNS_TIMES = 5
 
 # TODO: Fill this in!
-YOUR_SYSTEM_PROMPT = ""
+YOUR_SYSTEM_PROMPT = """
+You are a helpful assistant that solves math problems.
+When given a math problem, you should solve it step by step and provide the final answer.
+"""
 
 
 USER_PROMPT = """
@@ -21,6 +30,15 @@ what is 3^{12345} (mod 100)?
 # For this simple example, we expect the final numeric answer only
 EXPECTED_OUTPUT = "Answer: 43"
 
+def chat(model: str, messages: list, options: dict = None):
+    """OponRouter chat wrapper."""
+    temperature = options.get("temperature", 0.7)
+    response = client.chat.completions.create(
+        model=model,
+        messages=messages,
+        temperature=temperature,
+    )
+    return response.choices[0].message.content
 
 def extract_final_answer(text: str) -> str:
     """Extract the final 'Answer: ...' line from a verbose reasoning trace.
@@ -48,14 +66,14 @@ def test_your_prompt(system_prompt: str) -> bool:
     for idx in range(NUM_RUNS_TIMES):
         print(f"Running test {idx + 1} of {NUM_RUNS_TIMES}")
         response = chat(
-            model="llama3.1:8b",
+            model="meta-llama/llama-3.1-8b-instruct",
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": USER_PROMPT},
             ],
             options={"temperature": 0.3},
         )
-        output_text = response.message.content
+        output_text = response.strip()
         final_answer = extract_final_answer(output_text)
         if final_answer.strip() == EXPECTED_OUTPUT.strip():
             print("SUCCESS")

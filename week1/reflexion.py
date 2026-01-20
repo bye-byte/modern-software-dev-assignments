@@ -2,9 +2,10 @@ import os
 import re
 from typing import Callable, List, Tuple
 from dotenv import load_dotenv
-from ollama import chat
+from pathlib import Path
+from openai import OpenAI
 
-load_dotenv()
+load_dotenv(Path(__file__).parent.parent / ".env")
 
 NUM_RUNS_TIMES = 1
 
@@ -15,8 +16,21 @@ Keep the implementation minimal.
 """
 
 # TODO: Fill this in!
-YOUR_REFLEXION_PROMPT = ""
+YOUR_REFLEXION_PROMPT = """
+You are a code debugging assistant. You will be given a previous implementation 
+that failed some tests, along with the specific failures. Analyze the failures, identify the bug(s), and output 
+ONLY a corrected Python code block with the fixed function. No explanations.
 
+IMPORTANT: The function MUST be named exactly: is_valid_password(password: str) -> bool
+
+A valid password must have:
+- At least 8 characters
+- At least one lowercase letter
+- At least one uppercase letter  
+- At least one digit
+- At least one special character from: !@#$%^&*()-_
+- No whitespace
+"""
 
 # Ground-truth test suite used to evaluate generated code
 SPECIALS = set("!@#$%^&*()-_")
@@ -27,6 +41,20 @@ TEST_CASES: List[Tuple[str, bool]] = [
     ("Password1", False),       # missing special
 ]
 
+client = OpenAI(
+    base_url="https://openrouter.ai/api/v1",
+    api_key=os.getenv("OPENROUTER_API_KEY"),
+)
+
+def chat(model: str, messages: list, options: dict = None):
+    """OponRouter chat wrapper."""
+    temperature = options.get("temperature", 0.7)
+    response = client.chat.completions.create(
+        model=model,
+        messages=messages,
+        temperature=temperature,
+    )
+    return response.choices[0].message.content
 
 def extract_code_block(text: str) -> str:
     m = re.findall(r"```python\n([\s\S]*?)```", text, flags=re.IGNORECASE)
@@ -81,14 +109,14 @@ def evaluate_function(func: Callable[[str], bool]) -> Tuple[bool, List[str]]:
 
 def generate_initial_function(system_prompt: str) -> str:
     response = chat(
-        model="llama3.1:8b",
+        model="meta-llama/llama-3.1-8b-instruct",
         messages=[
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": "Provide the implementation now."},
         ],
         options={"temperature": 0.2},
     )
-    return extract_code_block(response.message.content)
+    return extract_code_block(response)
 
 
 def your_build_reflexion_context(prev_code: str, failures: List[str]) -> str:
@@ -96,7 +124,7 @@ def your_build_reflexion_context(prev_code: str, failures: List[str]) -> str:
 
     Return a string that will be sent as the user content alongside the reflexion system prompt.
     """
-    return ""
+    return f"The previous implementation failed with the following failures: {failures}. Please try again."
 
 
 def apply_reflexion(
@@ -108,14 +136,14 @@ def apply_reflexion(
     reflection_context = build_context(prev_code, failures)
     print(f"REFLECTION CONTEXT: {reflection_context}, {reflexion_prompt}")
     response = chat(
-        model="llama3.1:8b",
+        model="meta-llama/llama-3.1-8b-instruct",
         messages=[
             {"role": "system", "content": reflexion_prompt},
             {"role": "user", "content": reflection_context},
         ],
         options={"temperature": 0.2},
     )
-    return extract_code_block(response.message.content)
+    return extract_code_block(response)
 
 
 def run_reflexion_flow(
@@ -132,8 +160,9 @@ def run_reflexion_flow(
         print("SUCCESS (initial implementation passed all tests)")
         return True
     else:
-        print(f"FAILURE (initial implementation failed some tests): {failures}")
-
+        print(f"\nFAILURE (initial implementation failed {len(failures)}/{len(TEST_CASES)} tests):")
+        for f in failures:
+            print("  - " + f)
     # 2) Single reflexion iteration
     improved_code = apply_reflexion(reflexion_prompt, build_context, initial_code, failures)
     print("\nImproved code:\n" + improved_code)

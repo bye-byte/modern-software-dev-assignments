@@ -2,9 +2,15 @@ import os
 import re
 from typing import List, Callable
 from dotenv import load_dotenv
-from ollama import chat
+from pathlib import Path
+from openai import OpenAI
 
-load_dotenv()
+load_dotenv(Path(__file__).parent.parent / ".env")
+
+client = OpenAI(
+    base_url="https://openrouter.ai/api/v1",
+    api_key=os.getenv("OPENROUTER_API_KEY"),
+)
 
 NUM_RUNS_TIMES = 5
 
@@ -12,6 +18,16 @@ DATA_FILES: List[str] = [
     os.path.join(os.path.dirname(__file__), "data", "api_docs.txt"),
 ]
 
+
+def chat(model: str, messages: list, options: dict = None):
+    """OponRouter chat wrapper."""
+    temperature = options.get("temperature", 0.7)
+    response = client.chat.completions.create(
+        model=model,
+        messages=messages,
+        temperature=temperature,
+    )
+    return response.choices[0].message.content
 
 def load_corpus_from_files(paths: List[str]) -> List[str]:
     corpus: List[str] = []
@@ -37,7 +53,7 @@ QUESTION = (
 
 
 # TODO: Fill this in!
-YOUR_SYSTEM_PROMPT = ""
+YOUR_SYSTEM_PROMPT = "You are a helpful coding assistant that writes Python code strictly based on the provided documentation."
 
 
 # For this simple example
@@ -56,7 +72,7 @@ def YOUR_CONTEXT_PROVIDER(corpus: List[str]) -> List[str]:
 
     For example, return [] to simulate missing context, or [corpus[0]] to include the API docs.
     """
-    return []
+    return [corpus[0]]
 
 
 def make_user_prompt(question: str, context_docs: List[str]) -> str:
@@ -97,18 +113,17 @@ def test_your_prompt(system_prompt: str, context_provider: Callable[[List[str]],
     for idx in range(NUM_RUNS_TIMES):
         print(f"Running test {idx + 1} of {NUM_RUNS_TIMES}")
         response = chat(
-            model="llama3.1:8b",
+            model="meta-llama/llama-3.1-8b-instruct",
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
             options={"temperature": 0.0},
         )
-        output_text = response.message.content
-        code = extract_code_block(output_text)
+        code = extract_code_block(response)
         missing = [s for s in REQUIRED_SNIPPETS if s not in code]
         if not missing:
-            print(output_text)
+            print(response)
             print("SUCCESS")
             return True
         else:
